@@ -100,7 +100,7 @@ one pass straight into the display's frame buffer, the sound goes to an ESPHome 
 Bluetooth gamepads, keyboards) or the touchscreen plays. Save states, several players and a network link between two
 devices are built in.
 
-Base: ESPHome `dev` at `a5a75738ad`.
+Base: ESPHome `dev` at `994a87176f`.
 
 ## Examples
 
@@ -145,7 +145,7 @@ players, the network link, save states, the close gesture, all actions and trigg
 
 ## Branches
 
-One branch per change; `main` contains every branch. Base: ESPHome `dev` at `a5a75738ad`.
+One branch per change; `main` contains every branch. Base: ESPHome `dev` at `994a87176f`.
 Per branch: change; needs; chips.
 
 - `pr/emulator`: `emulator`: the game emulator app - one non-blocking PPA pass per frame into the video output's
