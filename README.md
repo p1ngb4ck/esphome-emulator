@@ -64,7 +64,7 @@ esphome-storage-drivers). Sound: `speaker:`; input: `hid_ids:` (esphome-usb-driv
 
 ## Catalog
 Components (folder on `main` - options):
-- [`emulator`](https://github.com/p1ngb4ck/esphome-emulator/tree/main/esphome/components/emulator) -
+- [`emulator`](https://github.com/p1ngb4ck/esphome-emulator/tree/main/components/emulator) -
   [emulator][o-emu], [actions][o-act]
 
 Branches:
@@ -188,7 +188,7 @@ core keeps its licence file in `esphome/components/emulator/emu`. Everyone this 
 
 ## Branch structure
 
-Each `pr/` branch holds one part of this topic on top of upstream and says in its `BRANCH.md` what it is based on.
+Every branch holds only this topic's components in `components/` (for `external_components`); the ESPHome core and every other component come from the installed ESPHome or from the topic repos named above. Each `pr/` branch holds one part of this topic and says in its `BRANCH.md` what it is based on.
 `main` holds all of them.
 
 - `pr/emulator`: `pr/display-video-output-rows` of p1ngb4ck/esphome-esp-video, `pr/storage` of
