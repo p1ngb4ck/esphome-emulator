@@ -1,181 +1,199 @@
-# Raspberry Pi 7" Touch Display v1 on ESP32-P4: DSI display (800x480, TC358762 bridge) and touch
+# esphome-emulator
 
-ESPHome `dev` plus all changes this display needs. The display powers up through its ATTINY88 (I2C 0x45) from the
-model's init sequence, once the DSI lanes are up: no `on_boot` lambda, the picture comes up after a power cycle, a
-reset and an OTA restart alike. Each change as its own pull request branch:
+## Purpose
+`emulator`: a game emulator app for the ESP32-P4 - NES, Game Boy / Color, Master System / Game Gear, PC Engine, Lynx,
+MSX, Game & Watch, SNES and Mega Drive. Games are files on a storage; the picture goes in one PPA pass straight into
+the display's frame buffer, the sound to an ESPHome speaker; HID gamepads, keyboards or the touchscreen play. Save
+states, several players and a network link between two devices are built in.
 
-- [pr/ft5x06-vendor-ids](https://github.com/p1ngb4ck/esphome/tree/pr/ft5x06-vendor-ids): ft5x06 accepts vendor ID 0x79 and treats an invalid touch
-  count as no touch.
-- [pr/mipi-dsi-link-options](https://github.com/p1ngb4ck/esphome/tree/pr/mipi-dsi-link-options): mipi_dsi options `frame_ack`, `continuous_clock`, `eotp`,
-  `lp_horizontal_blanking`, `lp_vertical_active`.
-- [pr/mipi-dsi-generic-commands](https://github.com/p1ngb4ck/esphome/tree/pr/mipi-dsi-generic-commands): mipi_dsi `command_mode: generic` for bridge
-  chips (generic writes, no acknowledge, no DCS soft reset or added DCS commands).
-- [pr/mipi-i2c-init-writes](https://github.com/p1ngb4ck/esphome/tree/pr/mipi-i2c-init-writes): I2C register writes (`i2c_write`) as init sequence
-  entries, display option `i2c_id`.
-- [pr/mipi-dsi-rpi-7inch-v1](https://github.com/p1ngb4ck/esphome/tree/pr/mipi-dsi-rpi-7inch-v1): the model `RPI-7INCH-V1` (needs the three mipi PRs above).
-- `main` also: with `command_mode: generic` the init sequence goes out before `esp_lcd_panel_init()` starts the
-  video, the bridge's register writes in command mode (testing_dev a1f865b6f3).
-- Optional, not in `main`: [pr/mipi-dsi-video-mode](https://github.com/p1ngb4ck/esphome-rpi-7inch-display/tree/pr/mipi-dsi-video-mode):
-  mipi_dsi `video_mode` (`burst`, `non_burst_sync_pulses`, `non_burst_sync_events`), `RPI-7INCH-V1` with
-  `non_burst_sync_pulses`; the display works without it.
+## How it works
+`emulator.start` loads a game file from a storage and runs its core (from Retro-Go). Every frame is scaled in one
+non-blocking PPA pass into the rows of LVGL's `video_output` canvas; the scale steps down by the measured pass time.
+Systems whose native picture does not fit the screen at `min_scale` are left out at build time. Keys come from HID
+inputs and LVGL's key bindings, the sound goes to a `speaker`, save files and states go through the storage worker.
 
-## Status
+## Quick start
+Chips: ESP32-P4
 
-- Init: complete, after a cold start, a restart and a flash (OTA) alike
-- Touch: complete
-- Backlight: complete (ATTINY88 register 0x86, 0-255)
-- Checks: upstream's CI jobs run locally (not on GitHub) and an own review; no open findings
-
-## Use
+Needs: [esphome-mipi-display](https://github.com/p1ngb4ck/esphome-mipi-display),
+[esphome-hid](https://github.com/p1ngb4ck/esphome-hid),
+[esphome-storage-interface](https://github.com/p1ngb4ck/esphome-storage-interface),
+[esphome-esp32-platform](https://github.com/p1ngb4ck/esphome-esp32-platform),
+[esphome-storage-drivers](https://github.com/p1ngb4ck/esphome-storage-drivers) (`esp_ldo`)
 
 ```yaml
 external_components:
-  - source: github://p1ngb4ck/esphome@rpi7-v1-upstream
-    components: [mipi, mipi_dsi, ft5x06]
-
+  - source: github://p1ngb4ck/esphome-emulator@main
+    components: [emulator]
+  - {source: github://p1ngb4ck/esphome-mipi-display@main, components: [display, lvgl, mipi, mipi_dsi]}
+  - {source: github://p1ngb4ck/esphome-hid@main, components: [hid]}
+  - {source: github://p1ngb4ck/esphome-storage-interface@main, components: [storage]}
+  - {source: github://p1ngb4ck/esphome-esp32-platform@main, components: [esp32]}
+  - {source: github://p1ngb4ck/esphome-storage-drivers@main, components: [esp_ldo]}
+esp_ldo: [{channel: 3, voltage: 2.5V}]
+storage:
 display:
-  - platform: mipi_dsi
-    model: RPI-7INCH-V1
-
-touchscreen:
-  - platform: ft5x06
-    address: 0x38
+  - {platform: mipi_dsi, id: dsi_display, model: JC1060P470, enable_pin: GPIO22}
+lvgl:
+  id: lvgl_main
+  displays: [dsi_display]
+  video_output: {canvases: [video_canvas]}
+  widgets:
+    - canvas: {id: video_canvas, width: 1024, height: 600, external_buffer: true}
+emulator: {lvgl_id: lvgl_main, systems: {nes: /sdcard/games/nes}}
 ```
 
-`i2c_id` on the display selects the I2C bus of the display connector when there is more than one. The backlight is
-ATTINY88 register 0x86 (0-255), see the example.
+Use your board's pins and display model; the games folder lies on a mounted storage (e.g. `sd_storage` of
+esphome-storage-drivers). Sound: `speaker:`; input: `hid_ids:` (esphome-usb-drivers, esphome-bluetooth).
 
-## Orientation
-
-The display mirrors its picture in hardware through the scan direction of its panel (set by the ATTINY88 at start-up),
-with ESPHome's `transform` option:
-
-| `mirror_x` | `mirror_y` | Picture |
+## Main options
+| Option | What it does | Default |
 |---|---|---|
-| `false` | `false` | normal (default) |
-| `true` | `false` | mirrored left / right |
-| `false` | `true` | mirrored top / bottom |
-| `true` | `true` | rotated 180 degrees |
+| [`lvgl_id`][o-emu] | the LVGL instance whose display's video output shows the game | required |
+| [`systems`][o-emu] | systems built in, each with its game folder (`nes`, `gb`, `snes`, `md` ...) | required |
+| [`min_scale`][o-emu] | smallest scale a system may need on this screen (systems below are left out) | `1.0` |
+| [`speaker`][o-emu] | the sound output | - |
+| [`hid_ids`][o-emu] | HID inputs that play | `[]` |
+| [`keys` / `menu_keys`][o-emu] | keys per button / keys that open the in-game menu | per button / `[BUTTON_11]` |
+| [`close_action`][o-emu] | key binding action that ends the game when held | `home` |
+| [`link`][o-emu] | two devices linked over the network (`port`, `peers`) | - |
+| [`emulator.start`][o-act] | start a game file (`path`); further actions: stop, pause, save / load state, players | - |
 
-Rotated 180 degrees:
+[o-emu]: CONFIGURATION.md#emulator
+[o-act]: CONFIGURATION.md#actions
+
+## Catalog
+Components (folder on `main` - options):
+- [`emulator`](https://github.com/p1ngb4ck/esphome-emulator/tree/main/components/emulator) -
+  [emulator][o-emu], [actions][o-act]
+
+Branches:
+- [main](https://github.com/p1ngb4ck/esphome-emulator/tree/main) (the whole topic)
+- [pr/emulator](https://github.com/p1ngb4ck/esphome-emulator/tree/pr/emulator)
+- [pr/emulator-close](https://github.com/p1ngb4ck/esphome-emulator/tree/pr/emulator-close)
+- [pr/emulator-close-action](https://github.com/p1ngb4ck/esphome-emulator/tree/pr/emulator-close-action)
+
+Needed topic repos:
+- [esphome-mipi-display](https://github.com/p1ngb4ck/esphome-mipi-display): `display`, `lvgl`, `mipi`, `mipi_dsi`
+  (DSI scanout, LVGL).
+- [esphome-esp-video](https://github.com/p1ngb4ck/esphome-esp-video): `pr/display-video-output-rows`, the video output
+  the picture is drawn into.
+- [esphome-hid](https://github.com/p1ngb4ck/esphome-hid): `hid` (input, LVGL key bindings).
+- [esphome-storage-interface](https://github.com/p1ngb4ck/esphome-storage-interface): `storage` (games, saves).
+- [esphome-esp32-platform](https://github.com/p1ngb4ck/esphome-esp32-platform): `esp32` (IDF component override
+  path, `LOOP_TASK_CORE`).
+- [esphome-storage-drivers](https://github.com/p1ngb4ck/esphome-storage-drivers): `esp_ldo` (with `mipi_dsi`),
+  `sd_storage` for the games folder.
+- Input sources: [esphome-usb-drivers](https://github.com/p1ngb4ck/esphome-usb-drivers) (`usb_hid`),
+  [esphome-bluetooth](https://github.com/p1ngb4ck/esphome-bluetooth) (`bt_hid`, `ble_client_hid`).
+- Sound: [esphome-audio](https://github.com/p1ngb4ck/esphome-audio) (`speaker`).
+
+All topics together: `github://p1ngb4ck/esphome@dev`.
+
+---
+
+# Detailed version
+
+`emulator`: a game emulator app for the ESP32-P4 - NES, Game Boy / Color, Master System / Game Gear, PC Engine,
+Lynx, MSX, Game & Watch, SNES and Mega Drive. Games are files on a storage; the picture is scaled by the P4's PPA in
+one pass straight into the display's frame buffer, the sound goes to an ESPHome speaker, and any HID input (USB or
+Bluetooth gamepads, keyboards) or the touchscreen plays. Save states, several players and a network link between two
+devices are built in.
+
+Base: ESPHome `dev` at `994a87176f`.
+
+## Examples
 
 ```yaml
-display:
-  - platform: mipi_dsi
-    model: RPI-7INCH-V1
-    transform:
-      mirror_x: true
-      mirror_y: true
-
-touchscreen:
-  - platform: ft5x06
-    address: 0x38
-    transform:
-      mirror_x: true
-      mirror_y: true
-```
-
-The touch controller is not affected by the panel's scan direction: give the touchscreen the same `transform` as the
-display. 90 and 270 degrees are not possible in hardware; `rotation` on the display (or in LVGL) rotates in
-software.
-
-## Example
-
-[example/rpi-7inch-v1.yaml](example/rpi-7inch-v1.yaml), tested with the Guition JC-ESP32P4-M3-Dev; should work on any
-ESP32-P4 board with a DSI connector. Set for your board before use:
-
-- `esp32:` `board:`, and `engineering_sample: true` for ESP32-P4 chip revisions below v3 (boot log: `chip revision: vX.Y`)
-- `i2c:` your board's pins on the display connector
-- `esp32_hosted:` your board's pins (`reset_pin`, `cmd_pin`, `clk_pin`, `d0_pin`-`d3_pin`, `active_high`)
-
-```yaml
-# Raspberry Pi 7" Touch Display v1 on an ESP32-P4: minimal config, ESPHome defaults, the display parts from the
-# branch rpi7-v1-upstream. Shows the display's test card. Tested with the Guition JC-ESP32P4-M3-Dev; should work on
-# any ESP32-P4 board with a DSI connector (set the board-specific options, see README).
-
-esphome:
-  name: esp32-p4-rpi7-generic
-  friendly_name: ESP32-P4-RPi7-Generic
-
-esp32:
-  variant: ESP32P4
-  flash_size: 16MB
-  framework:
-    type: esp-idf
-
 external_components:
-  - source: github://p1ngb4ck/esphome@rpi7-v1-upstream
-    components:
-      - mipi      # changed upstream component: i2c_write in init sequences
-      - mipi_dsi  # changed upstream component: link options, generic commands, I2C init writes, model RPI-7INCH-V1
-      - ft5x06    # changed upstream component: vendor ID 0x79, 0xFF touch count
-    refresh: always
+  - source: github://p1ngb4ck/esphome-emulator@main
+    components: [emulator]
+  - {source: github://p1ngb4ck/esphome-mipi-display@main, components: [display, lvgl, mipi, mipi_dsi]}
+  - {source: github://p1ngb4ck/esphome-hid@main, components: [hid]}
+  - {source: github://p1ngb4ck/esphome-storage-interface@main, components: [storage]}
+  - {source: github://p1ngb4ck/esphome-esp32-platform@main, components: [esp32]}
 
-psram:
-  mode: hex
-  speed: 200MHz
+emulator:
+  lvgl_id: lvgl_main
+  speaker: main_speaker
+  hid_ids: [gamepad]
+  systems:
+    nes: /sdcard/games/nes
+    gb: /sdcard/games/gb
+    md: /sdcard/games/md
 
-# MIPI DSI PHY supply
-esp_ldo:
-  - channel: 3
-    voltage: 2.5V
-
-# Wi-Fi through the ESP32-C6: add your board's pins (see README)
-esp32_hosted:
-  variant: ESP32C6
-
-wifi:
-  ssid: !secret wifi_ssid
-  password: !secret wifi_password
-
-api:
-  encryption:
-    key: !secret esphome_encryption_key
-
-ota:
-  - platform: esphome
-
-logger:
-
-i2c:  # your board's I2C pins on the display connector
-  sda: GPIO7
-  scl: GPIO8
-
-i2c_device:
-  - id: attiny
-    address: 0x45
-
-display:
-  - platform: mipi_dsi
-    model: RPI-7INCH-V1
-    transform:
-      mirror_x: true
-      mirror_y: true
-    show_test_card: true
-
-touchscreen:
-  - platform: ft5x06
-    address: 0x38
-    transform:
-      mirror_x: true
-      mirror_y: true
-
-output:
+button:
   - platform: template
-    id: backlight_output
-    type: float
-    write_action:
-      - lambda: id(attiny).write_byte(0x86, static_cast<uint8_t>(state * 255.0f));  # PWM
-
-light:
-  - platform: monochromatic
-    name: Backlight
-    output: backlight_output
-    restore_mode: ALWAYS_ON
+    name: Start game
+    on_press:
+      - emulator.start:
+          path: /sdcard/games/nes/game.nes
 ```
+
+This part alone does not build: `lvgl_main` must be an `lvgl` with a `video_output` canvas (`external_buffer:
+true`) on a `mipi_dsi` display, `storage:` must be configured and `/sdcard` mounted, `main_speaker` and `gamepad` are
+the ids of your speaker and HID input. The Quick start above has the display / lvgl / storage part.
+
+Needs a MIPI DSI display with scanout (esphome-mipi-display, `pr/mipi-dsi-scanout`), LVGL's video output
+(esphome-esp-video, `pr/display-video-output-rows`), `hid` (esphome-hid), `storage` (esphome-storage-interface) and
+`esp32` (esphome-esp32-platform). Only the systems listed are built in.
+
+## More
+
+**[CONFIGURATION.md](CONFIGURATION.md)**: every option - systems and their folders, scaling, keys and menu keys,
+players, the network link, save states, the close gesture, all actions and triggers.
+
+## Branches
+
+One branch per change; `main` contains every branch. Base: ESPHome `dev` at `994a87176f`.
+Per branch: change; needs; chips.
+
+- `pr/emulator`: `emulator`: the game emulator app - one non-blocking PPA pass per frame into the video output's
+  rows, the scale stepped down by the measured pass time (kept per system), systems gated by the screen size at
+  build time (`min_scale`), keys through LVGL's key bindings, save files / states through the storage worker,
+  players, link; needs `pr/display-video-output-rows`
+  ([esphome-esp-video](https://github.com/p1ngb4ck/esphome-esp-video)), `pr/mipi-dsi-scanout`
+  ([esphome-mipi-display](https://github.com/p1ngb4ck/esphome-mipi-display)), `pr/lvgl-hid-input`
+  ([esphome-hid](https://github.com/p1ngb4ck/esphome-hid)), `pr/storage`
+  ([esphome-storage-interface](https://github.com/p1ngb4ck/esphome-storage-interface)),
+  `pr/esp32-idf-component-override-path` and `pr/esp32-loop-task-core`
+  ([esphome-esp32-platform](https://github.com/p1ngb4ck/esphome-esp32-platform)); P4.
+- `pr/emulator-close`: the close gesture - the close key held or two fingers held (`touchscreen_id`) ends the game;
+  needs `pr/emulator`; P4.
+- `pr/emulator-close-action`: the close gesture a configured key binding (`close_action`, default `home`); needs
+  `pr/emulator-close`; P4.
+
+All topics together: `github://p1ngb4ck/esphome@dev`. `external_components` replaces components only; the ESPHome
+core of the build host stays as installed.
 
 ## License
 
-ESPHome's files: [LICENSE](LICENSE). The additions of this branch (the changes to `mipi`, `mipi_dsi` and `ft5x06`,
-the model file `esphome/components/mipi_dsi/models/raspberrypi.py`, the example and this README):
-[LICENSE-MIT](LICENSE-MIT).
+- ESPHome's own files, also where this repository changes them: the [ESPHome License](LICENSE) (MIT for the Python
+  code and everything else, GPLv3 for the C++ runtime files).
+- New files written for this repository (new components, their code, tests and documentation): MIT,
+  [LICENSE-MIT](LICENSE-MIT).
+- Third-party code keeps its own licence:
+  - `emulator/emu/`: the emulator cores under their own licences, in each core's folder - nofrendo, gnuboy, SMS Plus,
+    PCE-GO (GPL-2.0), Gwenesis, LCD-Game-Emulator (GPL-3.0), Handy (zlib-style), fMSX and Snes9x (their own licences,
+    which do not allow commercial use). A firmware that includes a core is bound by that core's licence.
+
+## Thanks
+
+The emulator cores come from [Retro-Go](https://github.com/ducalex/retro-go) by Alex Duchesne and its contributors,
+and the cores' own authors: nofrendo (Matthew Conte), gnuboy (Laguna, Gilgamesh), SMS Plus (Charles MacDonald),
+PCE-GO / HuExpress, Handy (K. Wilkins), fMSX (Marat Fayzullin), Snes9x (Gary Henderson, Jerremy Koot and the Snes9x
+team), Gwenesis and LCD-Game-Emulator (bzhxx). Thank you all - decades of emulation work made this possible. Each
+core keeps its licence file in `esphome/components/emulator/emu`. Everyone this project builds on:
+[ATTRIBUTIONS.md](https://github.com/p1ngb4ck/esphome/blob/dev/ATTRIBUTIONS.md).
+
+## Branch structure
+
+Every branch holds only this topic's components in `components/` (for `external_components`); the ESPHome core and every other component come from the installed ESPHome or from the topic repos named above. Each `pr/` branch holds one part of this topic and says in its `BRANCH.md` what it is based on.
+`main` holds all of them.
+
+- `pr/emulator`: `pr/display-video-output-rows` of p1ngb4ck/esphome-esp-video, `pr/storage` of
+  p1ngb4ck/esphome-storage-interface (as its `BRANCH.md` says today); the code also needs `pr/mipi-dsi-scanout` of
+  p1ngb4ck/esphome-mipi-display, `pr/lvgl-hid-input` of p1ngb4ck/esphome-hid, `pr/esp32-idf-component-override-path`
+  and `pr/esp32-loop-task-core` of p1ngb4ck/esphome-esp32-platform (see Branches)
+- `pr/emulator-close`: `pr/emulator`
+- `pr/emulator-close-action`: `pr/emulator-close`
